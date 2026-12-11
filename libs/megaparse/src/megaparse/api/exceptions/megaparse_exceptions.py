@@ -24,6 +24,12 @@ class HTTPDownloadError(HTTPException):
         super().__init__(status_code=400, detail=message)
 
 
+class HTTPInvalidURL(HTTPException):
+    def __init__(self, url, message="The URL is not allowed"):
+        message = f"{url} : {message}"
+        super().__init__(status_code=400, detail=message)
+
+
 class HTTPParsingException(HTTPException):
     def __init__(self, file_name, message="Failed to parse the file"):
         message = f"{file_name} : {message}"

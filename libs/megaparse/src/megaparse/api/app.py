@@ -1,7 +1,11 @@
+import asyncio
 import io
+import ipaddress
 import os
+import socket
 import tempfile
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 import psutil
@@ -22,6 +26,7 @@ from megaparse import MegaParse
 from megaparse.api.exceptions.megaparse_exceptions import (
     HTTPDownloadError,
     HTTPFileNotFound,
+    HTTPInvalidURL,
     HTTPModelNotSupported,
     HTTPParsingException,
     ParsingException,
@@ -116,12 +121,33 @@ async def parse_file(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+async def _validate_public_url(url: str) -> None:
+    """Reject URLs that are not http(s) or that resolve to non-public addresses."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPInvalidURL(url, "Only http and https URLs are supported")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        addr_infos = await asyncio.get_running_loop().getaddrinfo(
+            parsed.hostname, port, type=socket.SOCK_STREAM
+        )
+    except (socket.gaierror, UnicodeError, ValueError):
+        raise HTTPInvalidURL(url, "Could not resolve the URL host")
+    for addr_info in addr_infos:
+        ip = ipaddress.ip_address(str(addr_info[4][0]).split("%", 1)[0])
+        if not ip.is_global:
+            raise HTTPInvalidURL(
+                url, "URLs pointing to non-public addresses are not allowed"
+            )
+
+
 @app.post(
     "/v1/url",
 )
 async def upload_url(
     url: str, playwright_loader=Depends(get_playwright_loader)
 ) -> dict[str, Any]:
+    await _validate_public_url(url)
     playwright_loader.urls = [url]
 
     if url.endswith(".pdf"):
